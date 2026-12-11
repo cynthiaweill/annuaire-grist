@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Annuaire coloré par académie</title>
+  <script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
+  <style>
+    body { margin: 0; font: 11pt Arial, sans-serif; color: #17263b; }
+    #statut { margin: 12px; }
+    .tableau { overflow: auto; max-height: 100vh; }
+    table { width: 100%; border-collapse: separate; border-spacing: 0; }
+    th, td {
+      padding: 8px 10px;
+      text-align: left;
+      vertical-align: top;
+      border-bottom: 1px solid #0002;
+    }
+    th { position: sticky; top: 0; background: #203d60; color: white; }
+    td { background: var(--couleur); overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <p id="statut" role="status">Configurez les colonnes dans Grist.</p>
+  <div class="tableau">
+    <table aria-label="Annuaire coloré par académie" hidden>
+      <thead></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <script>
+    const champs = [
+      { name: "nom", title: "Nom" },
+      { name: "prenom", title: "Prénom" },
+      { name: "courriel", title: "Courriel" },
+      { name: "academie", title: "Académie corrigée" },
+      { name: "fonction", title: "Fonction", optional: true },
+      { name: "deduite", title: "Académie issue du courriel", optional: true },
+      { name: "verification", title: "Vérification du courriel", optional: true }
+    ];
+
+    const table = document.querySelector("table");
+    const entete = table.querySelector("thead");
+    const corps = table.querySelector("tbody");
+    const statut = document.querySelector("#statut");
+    const tri = new Intl.Collator("fr", { sensitivity: "base" });
+
+    const texte = valeur => String(valeur ?? "").trim();
+    const cleAcademie = valeur => texte(valeur).toLocaleLowerCase("fr")
+      .normalize("NFD").replace(/\p{M}/gu, "");
+
+    function hash(texte) {
+      let valeur = 2166136261;
+      for (const lettre of texte) {
+        valeur = Math.imul(valeur ^ lettre.codePointAt(0), 16777619);
+      }
+      return valeur >>> 0;
+    }
+
+    function couleursParAcademie(lignes) {
+      const academies = [...new Set(
+        lignes.map(ligne => cleAcademie(ligne.academie)).filter(Boolean)
+      )];
+
+      academies.sort((a, b) => hash(a) - hash(b) || tri.compare(a, b));
+
+      return new Map(academies.map((academie, index) => {
+        const teinte = 360 * index / academies.length;
+        return [academie, `hsl(${teinte}, 70%, 86%)`];
+      }));
+    }
+
+    function afficher(enregistrements, correspondances) {
+      const lignes = grist.mapColumnNames(enregistrements, correspondances);
+      if (!lignes) {
+        table.hidden = true;
+        statut.hidden = false;
+        statut.textContent = "Associez les colonnes obligatoires dans la configuration du widget.";
+        return;
+      }
+
+      const colonnes = champs.filter(champ =>
+        !champ.optional || Boolean(correspondances?.[champ.name])
+      );
+      const couleurs = couleursParAcademie(lignes);
+      const ordonnees = [...lignes].sort((a, b) =>
+        Number(!texte(a.academie)) - Number(!texte(b.academie)) ||
+        tri.compare(texte(a.academie), texte(b.academie)) ||
+        tri.compare(texte(a.nom), texte(b.nom)) ||
+        tri.compare(texte(a.prenom), texte(b.prenom))
+      );
+
+      const titres = document.createElement("tr");
+      for (const colonne of colonnes) {
+        const cellule = document.createElement("th");
+        cellule.scope = "col";
+        cellule.textContent = colonne.title;
+        titres.appendChild(cellule);
+      }
+      entete.replaceChildren(titres);
+
+      const contenu = document.createDocumentFragment();
+      for (const ligne of ordonnees) {
+        const rangee = document.createElement("tr");
+        const couleur = couleurs.get(cleAcademie(ligne.academie)) || "#f2f4f7";
+        rangee.style.setProperty("--couleur", couleur);
+
+        for (const colonne of colonnes) {
+          const cellule = document.createElement("td");
+          cellule.textContent = texte(ligne[colonne.name]);
+          rangee.appendChild(cellule);
+        }
+        contenu.appendChild(rangee);
+      }
+      corps.replaceChildren(contenu);
+
+      table.hidden = lignes.length === 0;
+      statut.hidden = lignes.length > 0;
+      statut.textContent = lignes.length ? "" : "Aucune ligne à afficher.";
+    }
+
+    grist.ready({ requiredAccess: "read table", columns: champs });
+    grist.onRecords(afficher);
+  </script>
+</body>
+</html>
